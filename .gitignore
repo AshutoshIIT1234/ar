@@ -1,0 +1,63 @@
+# ── Dependencies ──────────────────────────────────────────────────────────────
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+package-lock.json
+yarn.lock
+
+# ── Environment variables (NEVER commit secrets) ───────────────────────────────
+.env
+.env.local
+.env.*.local
+
+# ── Compiled Mind-AR target file ───────────────────────────────────────────────
+# Generate this yourself using the Mind-AR compiler tool.
+# See README.md for instructions.
+assets/targets.mind
+
+# ── Video assets ───────────────────────────────────────────────────────────────
+# These can be large binary files. Store them on your server or a CDN instead.
+assets/*.mp4
+assets/*.webm
+assets/*.mov
+assets/*.avi
+
+# ── Image assets (optional — uncomment if you don't want to track them) ────────
+# assets/*.jpg
+# assets/*.jpeg
+# assets/*.png
+# assets/*.gif
+# assets/*.webp
+
+# ── OS artifacts ──────────────────────────────────────────────────────────────
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+desktop.ini
+
+# ── Editor / IDE ──────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*.swp
+*.swo
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+logs/
+*.log
+
+# ── Runtime / build ───────────────────────────────────────────────────────────
+dist/
+build/
+.cache/
+tmp/
+temp/

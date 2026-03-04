@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Free-Living AR Ad</title>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       DEPENDENCIES  (order matters: A-Frame → Mind-AR → our component)
+  ════════════════════════════════════════════════════════════════════ -->
+  <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+  <script src="./js/chroma-key-component.js"></script>
+
+  <style>
+    /* ── Reset & base ────────────────────────────────────────────────── */
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* A-Frame canvas fills the viewport */
+    a-scene { width: 100%; height: 100%; }
+
+    /* ── Start / splash overlay ─────────────────────────────────────── */
+    #start-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      background: radial-gradient(ellipse at center, #1a1a2e 0%, #0d0d0d 100%);
+      color: #fff;
+      text-align: center;
+      padding: 32px;
+    }
+
+    #start-overlay .logo {
+      font-size: 56px;
+      line-height: 1;
+      animation: float 3s ease-in-out infinite;
+    }
+
+    #start-overlay h1 {
+      font-size: clamp(22px, 5vw, 32px);
+      font-weight: 700;
+      letter-spacing: -0.5px;
+      background: linear-gradient(135deg, #a78bfa, #60a5fa);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    #start-overlay p {
+      font-size: 15px;
+      color: rgba(255,255,255,0.6);
+      line-height: 1.6;
+      max-width: 280px;
+    }
+
+    #start-btn {
+      margin-top: 8px;
+      padding: 16px 40px;
+      border: none;
+      border-radius: 50px;
+      font-size: 17px;
+      font-weight: 700;
+      color: #fff;
+      cursor: pointer;
+      background: linear-gradient(135deg, #7c3aed, #2563eb);
+      box-shadow: 0 8px 32px rgba(124,58,237,0.45);
+      transition: transform 0.15s, box-shadow 0.15s;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    #start-btn:active { transform: scale(0.95); box-shadow: 0 4px 16px rgba(124,58,237,0.35); }
+
+    /* ── Camera permission error ────────────────────────────────────── */
+    #permission-error {
+      position: fixed;
+      inset: 0;
+      z-index: 998;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 16px;
+      background: #0d0d0d;
+      color: #fff;
+      text-align: center;
+      padding: 32px;
+    }
+
+    #permission-error h2 { font-size: 22px; color: #f87171; }
+    #permission-error p  { font-size: 14px; color: rgba(255,255,255,0.6); max-width: 280px; line-height: 1.6; }
+
+    /* ── UI overlay (lives above the AR scene) ──────────────────────── */
+    #ui-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      pointer-events: none;   /* overlay passes touches through to AR by default */
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: env(safe-area-inset-top, 16px) 16px env(safe-area-inset-bottom, 24px);
+    }
+
+    /* ── Top status bar ─────────────────────────────────────────────── */
+    #status-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 16px;
+      padding: 8px 16px;
+      border-radius: 24px;
+      background: rgba(0,0,0,0.55);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+
+    #status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #64748b;
+      transition: background 0.4s;
+      flex-shrink: 0;
+    }
+
+    #status-dot.searching { background: #f59e0b; animation: pulse 1.2s infinite; }
+    #status-dot.found     { background: #22c55e; animation: none; }
+    #status-dot.error     { background: #ef4444; animation: none; }
+    #status-dot.loading   { background: #60a5fa; animation: pulse 0.8s infinite; }
+
+    #status-text {
+      font-size: 13px;
+      color: rgba(255,255,255,0.9);
+      white-space: nowrap;
+      font-weight: 500;
+    }
+
+    /* ── Scanning reticle hint (shown while searching) ──────────────── */
+    #scan-hint {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+      opacity: 0;
+      transition: opacity 0.5s;
+    }
+
+    #scan-hint.visible { opacity: 1; }
+
+    .reticle {
+      width: 220px;
+      height: 280px;
+      position: relative;
+    }
+
+    .reticle::before,
+    .reticle::after,
+    .reticle-bl,
+    .reticle-br {
+      content: '';
+      position: absolute;
+      width: 32px;
+      height: 32px;
+      border-color: rgba(255,255,255,0.7);
+      border-style: solid;
+    }
+
+    .reticle::before  { top: 0;    left: 0;  border-width: 3px 0 0 3px; border-radius: 4px 0 0 0; }
+    .reticle::after   { top: 0;    right: 0; border-width: 3px 3px 0 0; border-radius: 0 4px 0 0; }
+    .reticle-bl       { bottom: 0; left: 0;  border-width: 0 0 3px 3px; border-radius: 0 0 0 4px; }
+    .reticle-br       { bottom: 0; right: 0; border-width: 0 3px 3px 0; border-radius: 0 0 4px 0; }
+
+    .reticle-scan-line {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, rgba(124,58,237,0.9), transparent);
+      animation: scan 2s ease-in-out infinite;
+    }
+
+    #scan-hint p {
+      font-size: 14px;
+      color: rgba(255,255,255,0.7);
+      letter-spacing: 0.3px;
+    }
+
+    /* ── Bottom action panel ────────────────────────────────────────── */
+    #action-panel {
+      width: 100%;
+      max-width: 420px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      pointer-events: all;  /* re-enable touches for this section */
+      padding-bottom: 8px;
+    }
+
+    /* Progress bar (visible while D-ID is processing) */
+    #progress-wrap {
+      width: 100%;
+      height: 4px;
+      background: rgba(255,255,255,0.15);
+      border-radius: 4px;
+      overflow: hidden;
+      display: none;
+    }
+
+    #progress-wrap.visible { display: block; }
+
+    #progress-bar {
+      height: 100%;
+      width: 0%;
+      border-radius: 4px;
+      background: linear-gradient(90deg, #7c3aed, #2563eb, #7c3aed);
+      background-size: 200% 100%;
+      animation: shimmer 1.5s linear infinite;
+      transition: width 0.4s;
+    }
+
+    /* Generate button */
+    #generate-btn {
+      width: 100%;
+      padding: 17px 24px;
+      border: none;
+      border-radius: 16px;
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+      cursor: pointer;
+      background: linear-gradient(135deg, #7c3aed 0%, #2563eb 100%);
+      box-shadow:
+        0 8px 24px rgba(124,58,237,0.40),
+        inset 0 1px 0 rgba(255,255,255,0.15);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      transition: transform 0.15s, box-shadow 0.15s, opacity 0.15s;
+      -webkit-tap-highlight-color: transparent;
+      letter-spacing: 0.2px;
+    }
+
+    #generate-btn:active:not(:disabled) {
+      transform: scale(0.97);
+      box-shadow: 0 4px 12px rgba(124,58,237,0.30);
+    }
+
+    #generate-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    #generate-btn .btn-icon { font-size: 20px; }
+
+    /* Small helper text below button */
+    #btn-sub {
+      font-size: 12px;
+      color: rgba(255,255,255,0.45);
+      text-align: center;
+    }
+
+    /* ── Toast notifications ─────────────────────────────────────────── */
+    #toast-container {
+      position: fixed;
+      top: 72px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 200;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .toast {
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #fff;
+      white-space: nowrap;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255,255,255,0.12);
+      animation: toastIn 0.3s ease, toastOut 0.4s ease 2.6s forwards;
+    }
+
+    .toast.success { background: rgba(34,197,94,0.75); }
+    .toast.error   { background: rgba(239,68,68,0.75); }
+    .toast.info    { background: rgba(96,165,250,0.70); }
+
+    /* ── Keyframe animations ─────────────────────────────────────────── */
+    @keyframes float {
+      0%, 100% { transform: translateY(0);    }
+      50%       { transform: translateY(-10px); }
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1;   }
+      50%       { opacity: 0.3; }
+    }
+
+    @keyframes scan {
+      0%   { top: 0%;   }
+      100% { top: 100%; }
+    }
+
+    @keyframes shimmer {
+      0%   { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(-8px); }
+      to   { opacity: 1; transform: translateY(0);    }
+    }
+
+    @keyframes toastOut {
+      from { opacity: 1; }
+      to   { opacity: 0; }
+    }
+
+    /* ── Hide A-Frame's built-in UI chrome ──────────────────────────── */
+    .a-enter-vr-button,
+    .a-orientation-modal { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       SPLASH / START OVERLAY
+       Mobile browsers block autoplay and camera without a user gesture.
+       This overlay captures that gesture cleanly.
+  ════════════════════════════════════════════════════════════════════ -->
+  <div id="start-overlay">
+    <div class="logo">📰</div>
+    <h1>Living Magazine</h1>
+    <p>Point your camera at the magazine cover to bring the AI spokesperson to life.</p>
+    <button id="start-btn">Open Camera</button>
+  </div>
+
+  <!-- Camera permission denied message -->
+  <div id="permission-error">
+    <h2>🚫 Camera Access Denied</h2>
+    <p>This experience needs your camera. Please allow camera access in your browser settings and reload the page.</p>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       HIDDEN VIDEO ELEMENT
+       Kept in the DOM (not inside A-Frame) so mobile browsers
+       correctly decode the stream. playsinline + muted = iOS safe.
+  ════════════════════════════════════════════════════════════════════ -->
+  <video
+    id="ar-video"
+    src="./assets/hero-video.mp4"
+    muted
+    playsinline
+    webkit-playsinline
+    loop
+    crossorigin="anonymous"
+    preload="auto"
+    style="display:none; position:absolute; width:1px; height:1px;"
+  ></video>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       A-FRAME SCENE
+  ════════════════════════════════════════════════════════════════════ -->
+  <a-scene
+    id="ar-scene"
+    mindar-image="
+      imageTargetSrc: ./assets/targets.mind;
+      autoStart: false;
+      uiLoading: no;
+      uiScanning: no;
+      uiError: no;
+      filterMinCF: 0.001;
+      filterBeta: 1000;
+      warmupTolerance: 5;
+      missTolerance: 5;
+    "
+    color-space="sRGB"
+    renderer="colorManagement: true; physicallyCorrectLights: true; alpha: true;"
+    vr-mode-ui="enabled: false"
+    device-orientation-permission-ui="enabled: false"
+    embedded
+  >
+    <a-assets timeout="10000">
+      <!--
+        Mind-AR handles the camera feed. No asset preloading needed here
+        because the video texture is driven by the <video> element above.
+      -->
+    </a-assets>
+
+    <!-- Camera — no look-controls on mobile AR -->
+    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+    <!-- ── Image target #0 (matches targets.mind index 0) ───────────── -->
+    <a-entity id="target-entity" mindar-image-target="targetIndex: 0">
+
+      <!--
+        The video plane.
+
+        Size:  1 unit wide × 1.5 units tall (portrait magazine ratio).
+               Adjust width/height to fit exactly over the person/hero
+               region of your target image in Mind-AR's coordinate space
+               (the full target image = 1 unit wide).
+
+        Position: z=0.001 nudges it fractionally forward so it doesn't
+               z-fight with any background plane you might add later.
+
+        The chroma-key-video component does all the GPU heavy lifting:
+        it creates a GLSL ShaderMaterial that removes the green pixels
+        every frame before the renderer composites the result.
+      -->
+      <a-plane
+        id="video-plane"
+        chroma-key-video="
+          videoId:    ar-video;
+          keyColor:   #00FF00;
+          similarity: 0.35;
+          smoothness: 0.10;
+          spill:      0.15;
+        "
+        position="0 0 0.001"
+        width="1"
+        height="1.5"
+        rotation="0 0 0"
+      ></a-plane>
+
+    </a-entity>
+  </a-scene>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       UI OVERLAY
+  ════════════════════════════════════════════════════════════════════ -->
+  <div id="ui-overlay">
+
+    <!-- Top: status indicator -->
+    <div id="status-bar">
+      <div id="status-dot" class="searching"></div>
+      <span id="status-text">Initialising camera…</span>
+    </div>
+
+    <!-- Middle: scanning reticle (shown while no target detected) -->
+    <div id="scan-hint">
+      <div class="reticle">
+        <div class="reticle-scan-line"></div>
+        <div class="reticle-bl"></div>
+        <div class="reticle-br"></div>
+      </div>
+      <p>Aim at the magazine cover</p>
+    </div>
+
+    <!-- Bottom: action panel -->
+    <div id="action-panel">
+      <div id="progress-wrap">
+        <div id="progress-bar"></div>
+      </div>
+      <button id="generate-btn">
+        <span class="btn-icon">✨</span>
+        Generate New Response
+      </button>
+      <p id="btn-sub">Powered by D-ID · first response is pre-loaded</p>
+    </div>
+
+  </div>
+
+  <!-- Toast notification host -->
+  <div id="toast-container"></div>
+
+
+  <!-- ════════════════════════════════════════════════════════════════
+       APPLICATION LOGIC
+  ════════════════════════════════════════════════════════════════════ -->
+  <script>
+    'use strict';
+
+    /* ─── Element references ──────────────────────────────────────── */
+    const startOverlay   = document.getElementById('start-overlay');
+    const startBtn       = document.getElementById('start-btn');
+    const permError      = document.getElementById('permission-error');
+    const arScene        = document.getElementById('ar-scene');
+    const targetEntity   = document.getElementById('target-entity');
+    const videoEl        = document.getElementById('ar-video');
+    const statusDot      = document.getElementById('status-dot');
+    const statusText     = document.getElementById('status-text');
+    const scanHint       = document.getElementById('scan-hint');
+    const generateBtn    = document.getElementById('generate-btn');
+    const progressWrap   = document.getElementById('progress-wrap');
+    const progressBar    = document.getElementById('progress-bar');
+    const toastContainer = document.getElementById('toast-container');
+
+    /* ─── State ───────────────────────────────────────────────────── */
+    let arStarted       = false;
+    let targetVisible   = false;
+    let isGenerating    = false;
+    let pollTimer       = null;
+
+    /* ─── Utility: status bar ─────────────────────────────────────── */
+    function setStatus(state, message) {
+      // state: 'searching' | 'found' | 'error' | 'loading'
+      statusDot.className = state;
+      statusText.textContent = message;
+    }
+
+    /* ─── Utility: toast notifications ───────────────────────────── */
+    function showToast(message, type = 'info', duration = 3000) {
+      const toast = document.createElement('div');
+      toast.className = `toast ${type}`;
+      toast.textContent = message;
+      toastContainer.appendChild(toast);
+      setTimeout(() => toast.remove(), duration);
+    }
+
+    /* ─── Utility: progress bar ───────────────────────────────────── */
+    function setProgress(percent) {
+      if (percent >= 0) {
+        progressWrap.classList.add('visible');
+        progressBar.style.width = `${percent}%`;
+      } else {
+        progressWrap.classList.remove('visible');
+        progressBar.style.width = '0%';
+      }
+    }
+
+    /* ─── Video helpers ───────────────────────────────────────────── */
+    function playVideo() {
+      if (!videoEl.src) return;
+      // Play returns a Promise on modern browsers
+      const p = videoEl.play();
+      if (p !== undefined) {
+        p.catch(err => {
+          // Autoplay blocked — not fatal; next user gesture will resume
+          console.warn('[AR] Video play blocked:', err.message);
+        });
+      }
+    }
+
+    function pauseVideo() {
+      if (!videoEl.paused) videoEl.pause();
+    }
+
+    /**
+     * Swap in a new video URL (called after D-ID returns a result).
+     * We reload the element so the new source takes effect immediately.
+     */
+    function swapVideoSrc(url) {
+      pauseVideo();
+      videoEl.src = url;
+      videoEl.load();
+      if (targetVisible) playVideo();
+      showToast('New response ready! 🎉', 'success');
+    }
+
+    /* ─── AR event listeners ──────────────────────────────────────── */
+
+    // targetFound — fired by Mind-AR when the image is detected
+    targetEntity.addEventListener('targetFound', () => {
+      targetVisible = true;
+      setStatus('found', '✓ Magazine detected');
+      scanHint.classList.remove('visible');
+      playVideo();
+    });
+
+    // targetLost — fired when the image leaves the frame
+    targetEntity.addEventListener('targetLost', () => {
+      targetVisible = false;
+      setStatus('searching', 'Searching for magazine…');
+      scanHint.classList.add('visible');
+      pauseVideo();
+    });
+
+    /* ─── Start button ────────────────────────────────────────────── */
+    startBtn.addEventListener('click', async () => {
+      if (arStarted) return;
+      arStarted = true;
+
+      startBtn.disabled = true;
+      startBtn.textContent = 'Starting camera…';
+
+      try {
+        // Explicitly request camera permission before Mind-AR tries
+        await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      } catch (err) {
+        console.error('[AR] Camera permission denied:', err);
+        startOverlay.style.display = 'none';
+        permError.style.display    = 'flex';
+        return;
+      }
+
+      // Hide splash and hand control to Mind-AR
+      startOverlay.style.display = 'none';
+      setStatus('searching', 'Searching for magazine…');
+      scanHint.classList.add('visible');
+
+      // Wait for A-Frame scene to be ready before starting Mind-AR
+      const startAR = () => {
+        const sys = arScene.systems['mindar-image-system'];
+        if (sys) {
+          sys.start();
+        } else {
+          // Scene not ready yet — wait one more tick
+          setTimeout(startAR, 100);
+        }
+      };
+
+      if (arScene.hasLoaded) {
+        startAR();
+      } else {
+        arScene.addEventListener('loaded', startAR, { once: true });
+      }
+    });
+
+    /* ─── Generate New Response button ───────────────────────────── */
+    generateBtn.addEventListener('click', async () => {
+      if (isGenerating) return;
+
+      isGenerating = true;
+      generateBtn.disabled = true;
+      setStatus('loading', '⚙ Generating AI response…');
+      setProgress(10);
+
+      try {
+        // ── Step 1: kick off D-ID talk generation via our backend proxy ──
+        const createRes = await fetch('/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: 'Hi there! I have a brand new message just for you. '
+                + 'Check out what\'s inside this issue — you won\'t want to miss it!'
+          })
+        });
+
+        if (!createRes.ok) {
+          const errBody = await createRes.json().catch(() => ({}));
+          throw new Error(errBody.error || `Server error ${createRes.status}`);
+        }
+
+        const { id } = await createRes.json();
+        setProgress(30);
+        showToast('Video generation started…', 'info');
+
+        // ── Step 2: poll for completion ──────────────────────────────────
+        clearTimeout(pollTimer);
+        pollForResult(id, 0);
+
+      } catch (err) {
+        console.error('[AR] Generation failed:', err);
+        showToast(`Error: ${err.message}`, 'error');
+        resetGenerateState();
+      }
+    });
+
+    /* ─── Poll D-ID talk until done ───────────────────────────────── */
+    const MAX_POLLS      = 40;   // 40 × 3 s = 2 min max wait
+    const POLL_INTERVAL  = 3000; // ms
+
+    async function pollForResult(talkId, attempt) {
+      if (attempt >= MAX_POLLS) {
+        showToast('Generation timed out. Try again.', 'error');
+        resetGenerateState();
+        return;
+      }
+
+      // Animate the progress bar smoothly towards 90% while waiting
+      const approxProgress = Math.min(30 + (attempt / MAX_POLLS) * 60, 90);
+      setProgress(approxProgress);
+
+      try {
+        const res  = await fetch(`/api/status/${talkId}`);
+        const data = await res.json();
+
+        switch (data.status) {
+          case 'done':
+            setProgress(100);
+            setTimeout(() => {
+              swapVideoSrc(data.result_url);
+              resetGenerateState();
+            }, 400);
+            break;
+
+          case 'error':
+          case 'rejected':
+            throw new Error('D-ID reported an error for this talk.');
+
+          default:
+            // 'created' | 'started' | 'pending' — keep polling
+            setStatus('loading', `⚙ Processing… (${data.status})`);
+            pollTimer = setTimeout(() => pollForResult(talkId, attempt + 1), POLL_INTERVAL);
+        }
+
+      } catch (err) {
+        console.error('[AR] Poll error:', err);
+        showToast(`Poll error: ${err.message}`, 'error');
+        resetGenerateState();
+      }
+    }
+
+    function resetGenerateState() {
+      isGenerating           = false;
+      generateBtn.disabled   = false;
+      setProgress(-1); // hide bar
+
+      if (targetVisible) {
+        setStatus('found', '✓ Magazine detected');
+      } else {
+        setStatus('searching', 'Searching for magazine…');
+      }
+    }
+
+    /* ─── Handle page visibility changes ─────────────────────────── */
+    // Pause the video when user switches tabs / locks screen
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        pauseVideo();
+      } else if (targetVisible) {
+        playVideo();
+      }
+    });
+
+    /* ─── Debug: log Mind-AR system errors ───────────────────────── */
+    arScene.addEventListener('arError', (e) => {
+      console.error('[Mind-AR] error:', e.detail);
+      setStatus('error', 'AR error — reload to try again');
+      showToast('AR tracking error. Please reload.', 'error');
+    });
+
+  </script>
+
+</body>
+</html>
